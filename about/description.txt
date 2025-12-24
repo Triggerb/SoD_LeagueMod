@@ -1,0 +1,3 @@
+[h1]League Mod[/h1]
+This mod adds League of Legends champions kits and items to Shape of Dreams.
+Created by Natrium.

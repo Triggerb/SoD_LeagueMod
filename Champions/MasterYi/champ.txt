@@ -1,0 +1,232 @@
+Abilities
+Edit
+Double Strike
+Master Yi Double Strike
+
+Innate: Master Yi's basic attacks On-hit icon on-hit generate a stack of Double Strike for 4 seconds, refreshing on subsequent hits and stacking up to 3 times. At 3 stacks, Master Yi's next basic attack on-attack is empowered to consume the stacks to strike twice, the second strike dealing 50% AD physical damage.
+
+The second strike applies On-hit icon on-hit and on-attack effects at 100% effectiveness and is affected by Critical strike icon critical strike modifiers.
+
+If Master Yi's primary target is killed before the second strike, he automatically attacks another enemy within 300 range.
+
+The second strike can Critical strike icon critically strike Turret icon structures.
+
+    Hide
+    Details 
+
+Targeting input
+Passive
+Damage type
+Type
+Sub-type
+Minion Aggro
+Basic Attack
+Basic damage
+Attack damage
+Physical
+Cannonball profileicon
+Drawn
+Counters
+Parries
+Shen Spirit's Refuge
+Blocked
+
+    Since Double Strike resets the counter on-attack and the second strike applies on-hit effects, the second strike is able to add a stack for the next Double Strike activation.
+    If Double Strike's target becomes Untargetable icon untargetable shortly after the triggering attack, it will still occur and deal its effects as usual.
+    The second strike will trigger but not consume Double Strike stacks if the primary attack is Jax Counter Strike old dodged.
+        PENDING FOR TEST:: Blind icon Blind
+
+Edit
+Alpha Strike
+COST: 50 / 55 / 60 / 65 / 70 Mana
+COOLDOWN: 20 / 19.5 / 19 / 18.5 / 18
+CAST TIME: none
+TARGET RANGE: Range center 600
+EFFECT RADIUS: Range center 600
+Master Yi Alpha Strike
+
+Active: Master Yi Shaco Hallucinate vanishes and becomes Lockout icon 2 unable to act. After 0.231 seconds, he marks the target enemy and then proceeds to mark the nearest Sight icon visible un-marked enemy within 600 units, recurring every 0.231 seconds「 up to 3 times. 」If there are no other un-marked targets before then, Master Yi can mark the same enemies again. During Alpha Strike, Master Yi can select a direction from the primary target.
+
+Upon finishing marking, Master Yi Flash reappears 75 units in the targeted direction, or in front of the target otherwise, and then becomes able to act again「 after 0.165 seconds. 」If the primary target Death dies or is too far away during the delay, Master Yi will reappear at the initial cast location instead.
+
+Master Yi then detonates the marks, dealing physical damage and applying On-hit icon on-hit effects at 65% effectiveness. Marks after the first on the same target instantly deal 25% damage and apply On-hit icon on-hit effects at 16.25% effectiveness. Alpha Strike deals bonus physical damage to Monster icon monsters per hit.
+
+Physical Damage:»
+    20 / 40 / 60 / 80 / 100 (+ 70% AD)
+
+Monster Bonus Damage:»
+    60 / 85 / 110 / 135 / 160
+
+Alpha Strike's primary and lesser damage can Critical strike icon critically strike for bonus physical damage equal to (75% + 30% 30%) AD and (18.75% + 7.5% 7.5%) AD respectively.
+
+Basic attacks On-hit icon on-hit reduce Alpha Strike's Cooldown icon current cooldown by 1 second.
+
+Wuju Style Wuju Style and Highlander Highlander can be cast during Alpha Strike. Each time Alpha Strike hits a target, the durations of Wuju Style Wuju Style and Highlander Highlander are refreshed by their current duration. Alpha Strike does not trigger its cooldown reduction nor grant a stack of Double Strike Double Strike when applying on-hit effects.
+   "Many foes, one strike!"
+
+    Hide
+    Details
+    Map-Specific Differences 
+
+Targeting input
+Unit
+Target out-of-range override
+Walk in range of the target
+Damage type
+Type
+Sub-type
+Katarina Death Lotus
+Area damage
+Attack damage
+Physical
+Counters
+Spell shield
+Parries
+Grounded
+Spell Shield Partly
+See Notes
+Spirit's Refuge Partly
+See Notes
+Cassiopeia Miasma
+Disabled
+
+    Alpha Strike's primary damage applies after Master Yi reappears.
+    Alpha Strike's Cooldown icon cooldown reduction applies on Turret icon structures.
+    When Master Yi bounces from a unit it will grant Sight icon vision in a 600 radius around it for up-to 0.627 seconds after Alpha Strike ends, including across terrain, though not into Ivern Brushmaker brushes.
+        It will always grant vision around the primary target, even if he doesn't bounce off it.
+    Alpha Strike's damage is calculated at the moment that each mark is placed. Because of this, it is possible to inflict differing amounts of damage if Master Yi's AD changes between marks.
+    Master Yi will follow all his primary target's movements.
+        Alpha Strike can only follow up-to 2000 units; If the target teleports a very long distance, it will not be followed.
+    If the primary target becomes Untargetable icon untargetable and there are no other nearby valid targets, Alpha Strike will end prematurely and will not deal the damage occurring after Master Yi's reappearance.
+    The choice of exit direction occurs through an indicator anchored to the target during the time that Master Yi is vanished. Selection commands (default: MB1/left click) and movement commands (default: MB2/right click) are both valid.
+        Multiple commands can be issued, but only the final command before exiting will determine the direction.
+    If the primary target is a champion, Master Yi will be automatically ordered to basic attack them after Alpha Strike ends.
+        Master Yi will not be able to buffer other abilities.(bug)
+    Sivir Spell Shield Spell shield will only block a single instance of damage.
+    On-hit damage applied by Alpha Strike will be negated by Jax Counter Strike old dodge and Shen Spirit's Refuge block, but not while Master Yi is Blind icon blinded.
+        Alpha Strike's own damage will not be negated.
+    If Master Yi Death dies during Alpha Strike and he is only focusing one target, the ability will only deal the reduced damage strikes and not the final tick of damage from reappearing.
+        If he is striking multiple targets the damage will be dealt immediately when dying, and if he dies before the bounce from the last target, Alpha Strike will deal reduced damage only to all units he already bounced from.(bug)
+    If Master Yi enters Revival icon resurrection during Alpha Strike and he is only focusing one target, the ability will deal the reduced damage strikes as normal and the final tick of damage after being resurrected.
+        If he is striking multiple targets, Alpha Strike will sometimes deal the reduced damage from repeated bounces and the main damage after being resurrected, and sometimes only the reduced damage, unrelated to the number of targets available.(bug)
+    The following table refers for interactions while Master Yi is performing Alpha Strike:
+
+Attacking 	Disabled
+Abilities 	Wuju Style Wuju Style and Highlander Highlander are usable. Meditate Meditate is disabled.
+Movement 	Disabled
+Items 	Usable 	N/A
+Disabled 	All items are disabled
+Interrupted by 	N/A
+Consumables 	Disabled
+Spells 	Usable 	Barrier Barrier Clarity Clarity Cleanse Cleanse Exhaust Exhaust Ghost Ghost Heal Heal Ignite Ignite Smite Smite
+Disabled 	Flash Flash Teleport Teleport Recall Recall Hexflash Hexflash
+Interrupted by 	N/A
+Interrupted by 	
+Death
+Edit
+Meditate
+COST: 40 mana + 6% maximum mana per second
+COOLDOWN: 10
+CAST TIME: none
+Master Yi Meditate
+
+Active: Master Yi Channeling icon channels for up to 4 seconds, Heal power icon healing himself every 0.5 seconds, increased by 0% − 100% (based on missing health).
+
+Minimum Heal Per Tick:»
+    15 / 25 / 35 / 45 / 55 (+ 12.5% AP)
+
+Minimum Total Heal:»
+    120 / 200 / 280 / 360 / 440 (+ 100% AP)
+
+While channeling, Master Yi gains 70% damage reduction for the first 0.5 seconds, which is then modified to a reduced amount for the remaining duration of the channel. Meditate's damage reduction is halved against Turret icon turrets and lingers for 0.5 seconds after the channel ends.
+
+Modified Damage Reduction:»
+    45 / 47.5 / 50 / 52.5 / 55%
+
+Meditate Fiora Bladework resets Master Yi's basic attack timer, pauses Wuju Style's Wuju Style's and Highlander's Highlander's duration, and grants one stack of Double Strike Double Strike per second during the channel.
+   "Mind and body."
+
+    Hide
+    Details
+    Map-Specific Differences 
+
+Targeting input
+Auto
+Counters
+Disruption
+Silence icon
+Interrupted
+
+    Meditate's healing amount updates dynamically as he heals himself, making Master Yi heal for less as his current health increases.
+    The first tick of healing may occur at any moment on the first 0.5 seconds of the channel. This means immediately canceling the channel for the attack reset does not guarantee one tick of healing, though it may occur with some chance.
+    The following table refers for interactions while Master Yi is Channeling icon channeling:
+
+Type 	Channel
+Attacking 	Interrupts
+Abilities 	Interrupts
+Movement 	Interrupts
+Items 	Usable 	Shurelya's Battlesong Shurelya's Battlesong Youmuu's Ghostblade Youmuu's Ghostblade Randuin's Omen Randuin's Omen
+Disabled 	Hextech Rocketbelt Hextech Rocketbelt
+Interrupted by 	All item-actives not specified above interrupt
+Consumables 	Usable
+Spells 	Usable 	Barrier Barrier Clarity Clarity Cleanse Cleanse Exhaust Exhaust Ghost Ghost Heal Heal Ignite Ignite Smite Smite
+Disabled 	N/A
+Interrupted by 	Flash Flash Teleport Teleport Recall Recall Hexflash Hexflash
+Interrupted by 	
+Death
+Silence icon Cast-inhibiting effects
+Edit
+Wuju Style
+COOLDOWN: 14
+CAST TIME: none
+Master Yi Wuju Style
+
+Active: Master Yi empowers his basic attacks within the next 5 seconds to deal Attack speed icon bonus true damage On-hit icon on-hit.
+
+Bonus True Damage:
+    20 / 25 / 30 / 35 / 40 (+ 35% bonus AD)
+
+    Hide
+    Details
+    Map-Specific Differences 
+
+Targeting input
+Auto
+Damage type
+Type
+Sub-type
+Wit's End item
+Proc damage
+Hybrid penetration
+True
+Counters
+Parries
+Spirit's Refuge Partly
+See Notes
+
+    Wuju Style can be cast during Alpha Strike Alpha Strike.
+    Wuju Style can't be cast while it is already active.
+    Wuju Style's bonus true damage does not interact with Critical strike icon critical strikes.
+    Wuju Style's bonus true damage cannot be Shen Spirit's Refuge blocked but can be Jax Counter Strike old dodged and/or missed if Master Yi is Blind icon blinded.
+    The attacks do not deal the bonus damage against structures.
+    While Wuju Style is active, the damage will dynamically update its calculations.
+
+Edit
+Highlander
+COST: 100 Mana
+COOLDOWN: 85
+CAST TIME: none
+
+Passive: Scoring a champion Damage rating takedown reduces the Cooldown icon current cooldowns of Master Yi's basic abilities by 70%.
+Master Yi Highlander
+
+Active: Master Yi Gangplank Remove Scurvy cleanses himself from all Slow icon slows and Cripple icon cripples. For the next 7 seconds, he gains Ghost ghosting, Attack damage icon bonus attack speed, Movement speed icon bonus movement speed, Slow immune 2 slow immunity, and Cripple immune cripple immunity.
+
+Bonus Attack Speed:
+    25 / 35 / 45%
+
+Bonus Movement Speed:
+    35 / 45 / 55%
+
+While active, scoring a champion Damage rating takedown extends Highlander's duration by 7 seconds.
+   "Speed of thought!"

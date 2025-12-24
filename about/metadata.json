@@ -1,0 +1,12 @@
+{
+  "id": "com.natrium.leaguemod",
+  "name": "LeagueMod",
+  "author": "Natrium",
+  "modVer": "1.0",
+  "supportedGameVer": [
+    "*"
+  ],
+  "assemblies": [
+    "bin/Debug/netstandard2.1/LeagueMod.dll"
+  ]
+}
