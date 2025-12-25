@@ -13,6 +13,9 @@ namespace LeagueMod
     {
         private void Awake()
         {
+            // Generate placeholder assets if missing
+            Tools.AssetGenerator.GeneratePlaceholderAssets();
+
             // Apply patches first so that GetGuidOfAsset patch is active during registration
             harmony.PatchAll();
 

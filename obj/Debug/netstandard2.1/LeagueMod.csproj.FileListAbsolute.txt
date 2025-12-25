@@ -6,3 +6,4 @@ E:\Steam\steamapps\common\Shape of Dreams\Mods\LeagueMod\obj\Debug\netstandard2.
 E:\Steam\steamapps\common\Shape of Dreams\Mods\LeagueMod\obj\Debug\netstandard2.1\LeagueMod.csproj.CoreCompileInputs.cache
 E:\Steam\steamapps\common\Shape of Dreams\Mods\LeagueMod\obj\Debug\netstandard2.1\LeagueMod.dll
 E:\Steam\steamapps\common\Shape of Dreams\Mods\LeagueMod\obj\Debug\netstandard2.1\LeagueMod.pdb
+E:\Steam\steamapps\common\Shape of Dreams\Mods\LeagueMod\obj\Debug\netstandard2.1\LeagueMod.sourcelink.json

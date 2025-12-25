@@ -8,6 +8,8 @@ using UnityEngine.AddressableAssets;
 using UnityEngine.ResourceManagement.AsyncOperations;
 using HarmonyLib;
 using DewInternal;
+using Mirror;
+using UnityEngine.AI;
 
 namespace LeagueMod.Champions.MasterYi
 {
@@ -76,6 +78,34 @@ namespace LeagueMod.Champions.MasterYi
                 var visualField = typeof(Entity).GetField("_Visual", BindingFlags.Instance | BindingFlags.NonPublic)
                                ?? typeof(Entity).GetField("<Visual>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic);
                 if (visualField != null) visualField.SetValue(heroComp, hVisual);
+
+                // FIX: Link components back to the entity (EntityComponent.entity is internal set)
+                var entityProp = typeof(EntityComponent).GetProperty("entity", BindingFlags.Public | BindingFlags.Instance | BindingFlags.NonPublic);
+                if (entityProp != null)
+                {
+                    entityProp.SetValue(hSkill, heroComp);
+                    entityProp.SetValue(hStatus, heroComp);
+                    entityProp.SetValue(hAbility, heroComp);
+                    entityProp.SetValue(hControl, heroComp);
+                    entityProp.SetValue(hVisual, heroComp);
+                }
+                else
+                {
+                    // Fallback to backing field if property setter is not accessible
+                    var entityField = typeof(EntityComponent).GetField("<entity>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic);
+                    if (entityField != null)
+                    {
+                        entityField.SetValue(hSkill, heroComp);
+                        entityField.SetValue(hStatus, heroComp);
+                        entityField.SetValue(hAbility, heroComp);
+                        entityField.SetValue(hControl, heroComp);
+                        entityField.SetValue(hVisual, heroComp);
+                    }
+                    else
+                    {
+                        Debug.LogError("[MasterYi] Could not find EntityComponent.entity property or backing field!");
+                    }
+                }
 
                 // Initialize Stats on EntityStatus using Traverse (Harmony)
                 try
@@ -154,7 +184,31 @@ namespace LeagueMod.Champions.MasterYi
                         Debug.LogWarning("MasterYi: AttackTrigger configs was empty/null");
                     }
 
-                    hAbility.attackAbilityPreset = new AssetRef<AttackTrigger>(attackTrigger);
+                    // CRITICAL FIX: Do NOT set attackAbilityPreset to the component on the prefab itself!
+                    // EntityAbility.OnStartServer uses this preset to SPAWN a new instance.
+                    // If we point it to the prefab's component, it tries to spawn the PREFAB (Master Yi) again!
+                    // We must create a SEPARATE prefab for the attack trigger.
+                    
+                    GameObject attackTriggerPrefab = new GameObject("MasterYi_AttackTrigger_Prefab");
+                    GameObject.DontDestroyOnLoad(attackTriggerPrefab);
+                    attackTriggerPrefab.SetActive(false);
+                    var atComp = attackTriggerPrefab.AddComponent<MasterYi_AttackTrigger>();
+                    
+                    // Copy config from the one we just set up
+                    atComp.configs = new TriggerConfig[] { new TriggerConfig() };
+                    var atConfig = atComp.configs[0];
+                    var atCooldownField = AccessTools.Field(typeof(TriggerConfig), "_cooldownTime");
+                    if (atCooldownField != null)
+                    {
+                        atCooldownField.SetValue(atConfig, 1.0f / 0.679f);
+                    }
+
+                    RegisterObject(atComp, "MasterYi_AttackTrigger_Prefab");
+                    hAbility.attackAbilityPreset = new AssetRef<AttackTrigger>(atComp);
+
+                    // Clean up the component we added to the hero prefab earlier, as it's no longer needed there
+                    // (Actually, we might need it for client-side prediction or something, but for now let's remove it to be safe)
+                    GameObject.DestroyImmediate(attackTrigger);
                 }
                 catch (Exception e)
                 {
@@ -199,10 +253,71 @@ namespace LeagueMod.Champions.MasterYi
             }
 
             // Setup Hero properties
-            heroComp.icon = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 4, 4), Vector2.zero); // Placeholder icon
+            // Load custom icon if available
+            string iconPath = System.IO.Path.Combine(Application.dataPath, "../Mods/LeagueMod/Assets/Champions/MasterYi/Icons/MasterYi_Icon.png");
+            if (System.IO.File.Exists(iconPath))
+            {
+                byte[] fileData = System.IO.File.ReadAllBytes(iconPath);
+                Texture2D tex = new Texture2D(2, 2);
+                ImageConversion.LoadImage(tex, fileData);
+                heroComp.icon = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
+            }
+            else
+            {
+                heroComp.icon = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 4, 4), Vector2.zero); // Placeholder icon
+            }
+            
             heroComp.mainColor = new Color(1f, 0.84f, 0f); // Gold
             heroComp.classType = Hero.HeroClassType.MeleeAttacker;
             heroComp.difficulty = Hero.HeroDifficulty.Easy;
+
+            // Add NavMeshAgent and disable it immediately to prevent EntityControl from creating an enabled one
+            var agent = heroPrefab.AddComponent<NavMeshAgent>();
+            agent.enabled = false;
+
+            // Placeholder Visuals (Use Hero_Mist as base)
+            try
+            {
+                // Try to find Hero_Mist prefab
+                // Note: GetByShortTypeName might return the Component (Hero), not GameObject directly.
+                var mistHero = DewResources.GetByShortTypeName<Hero>("Hero_Mist");
+                if (mistHero != null)
+                {
+                    var mistObj = mistHero.gameObject;
+                    var dummy = GameObject.Instantiate(mistObj, heroPrefab.transform);
+                    dummy.name = "Visuals_Placeholder";
+                    dummy.transform.localPosition = Vector3.zero;
+                    dummy.transform.localRotation = Quaternion.identity;
+                    
+                    // Strip logic components to avoid conflicts
+                    // Note: DestroyImmediate is not allowed for assets, but this is an instantiated copy.
+                    // However, some components might require others, so we need to be careful with order or use a different approach.
+                    // The error "Can't remove NetworkIdentity because ... depends on it" suggests we are trying to remove NI while other components still need it.
+                    
+                    // Strategy: Disable them instead of destroying, or destroy from leaf to root.
+                    // Better yet: Just disable the logic components so they don't run.
+                    
+                    foreach(var c in dummy.GetComponentsInChildren<NetworkIdentity>(true)) c.enabled = false;
+                    foreach(var c in dummy.GetComponentsInChildren<Hero>(true)) c.enabled = false;
+                    foreach(var c in dummy.GetComponentsInChildren<Entity>(true)) c.enabled = false;
+                    foreach(var c in dummy.GetComponentsInChildren<Actor>(true)) c.enabled = false;
+                    foreach(var c in dummy.GetComponentsInChildren<NavMeshAgent>(true)) c.enabled = false;
+                    foreach(var c in dummy.GetComponentsInChildren<Collider>(true)) c.enabled = false; // Disable colliders to avoid physics conflicts
+
+                    // If we really want to destroy, we must do it in reverse dependency order.
+                    // But disabling is safer for a visual placeholder.
+                    
+                    Debug.Log("[MasterYi] Loaded placeholder visuals from Hero_Mist (Components disabled)");
+                }
+                else
+                {
+                    Debug.LogWarning("[MasterYi] Could not find Hero_Mist for placeholder visuals");
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[MasterYi] Failed to load placeholder visuals: " + e);
+            }
 
             // Initialize Constellation Settings
             // 5 Destruction, 5 Life, 5 Imagination, 5 Flexible
@@ -326,22 +441,24 @@ namespace LeagueMod.Champions.MasterYi
             RegisterStar<Star_MasterYi_Life_HP>("Star_MasterYi_Life_HP");
             RegisterStar<Star_MasterYi_Life_Regen>("Star_MasterYi_Life_Regen");
             RegisterStar<Star_MasterYi_Life_Armor>("Star_MasterYi_Life_Armor");
-            RegisterStar<Star_MasterYi_Life_Tenacity>("Star_MasterYi_Life_Tenacity");
+            RegisterStar<Star_MasterYi_Life_MoveSpeed>("Star_MasterYi_Life_MoveSpeed");
             RegisterStar<Star_MasterYi_Life_HPPct>("Star_MasterYi_Life_HPPct");
 
             // Register Stat Stars (Imagination)
             RegisterStar<Star_MasterYi_Imagination_AP>("Star_MasterYi_Imagination_AP");
             RegisterStar<Star_MasterYi_Imagination_Haste>("Star_MasterYi_Imagination_Haste");
-            RegisterStar<Star_MasterYi_Imagination_Mana>("Star_MasterYi_Imagination_Mana");
-            RegisterStar<Star_MasterYi_Imagination_ManaRegen>("Star_MasterYi_Imagination_ManaRegen");
+            RegisterStar<Star_MasterYi_Imagination_CritChance>("Star_MasterYi_Imagination_CritChance");
+            RegisterStar<Star_MasterYi_Imagination_AttackSpeed>("Star_MasterYi_Imagination_AttackSpeed");
             RegisterStar<Star_MasterYi_Imagination_APPct>("Star_MasterYi_Imagination_APPct");
 
             // Register Stat Stars (Flexible)
+            /*
             RegisterStar<Star_MasterYi_Flexible_MS>("Star_MasterYi_Flexible_MS");
             RegisterStar<Star_MasterYi_Flexible_Range>("Star_MasterYi_Flexible_Range");
             RegisterStar<Star_MasterYi_Flexible_MSFlat>("Star_MasterYi_Flexible_MSFlat");
             RegisterStar<Star_MasterYi_Flexible_CDR>("Star_MasterYi_Flexible_CDR");
             RegisterStar<Star_MasterYi_Flexible_AS>("Star_MasterYi_Flexible_AS");
+            */
 
             // Register Memory Stars
             // Ensure these types exist before registering
@@ -394,6 +511,30 @@ namespace LeagueMod.Champions.MasterYi
                 {
                     var prefix = typeof(MasterYiDefinition).GetMethod("GetSkillName_Prefix", BindingFlags.Static | BindingFlags.Public);
                     harmony.Patch(getSkillName, prefix: new HarmonyMethod(prefix));
+                }
+
+                // Patch GetStarName
+                var getStarName = locType.GetMethod("GetStarName", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null);
+                if (getStarName != null)
+                {
+                    var prefix = typeof(MasterYiDefinition).GetMethod("GetStarName_Prefix", BindingFlags.Static | BindingFlags.Public);
+                    harmony.Patch(getStarName, prefix: new HarmonyMethod(prefix));
+                }
+
+                // Patch GetStarLore
+                var getStarLore = locType.GetMethod("GetStarLore", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null);
+                if (getStarLore != null)
+                {
+                    var prefix = typeof(MasterYiDefinition).GetMethod("GetStarLore_Prefix", BindingFlags.Static | BindingFlags.Public);
+                    harmony.Patch(getStarLore, prefix: new HarmonyMethod(prefix));
+                }
+
+                // Patch GetStarDescription
+                var getStarDescription = locType.GetMethod("GetStarDescription", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null);
+                if (getStarDescription != null)
+                {
+                    var prefix = typeof(MasterYiDefinition).GetMethod("GetStarDescription_Prefix", BindingFlags.Static | BindingFlags.Public);
+                    harmony.Patch(getStarDescription, prefix: new HarmonyMethod(prefix));
                 }
 
                 // Patch GetSkillDescription
@@ -494,14 +635,27 @@ namespace LeagueMod.Champions.MasterYi
 
             Debug.Log($"[MasterYi] Skills registered. Q: {skillQ}, W: {skillW}, E: {skillE}, R: {skillR}, P: {skillP}, Flash: {skillFlash}");
 
-            // Set dummy icons to ensure they appear in UI
-            var whiteIcon = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 4, 4), Vector2.zero);
-            if (skillQ.configs != null && skillQ.configs.Length > 0) skillQ.configs[0].triggerIcon = whiteIcon;
-            if (skillW.configs != null && skillW.configs.Length > 0) skillW.configs[0].triggerIcon = whiteIcon;
-            if (skillE.configs != null && skillE.configs.Length > 0) skillE.configs[0].triggerIcon = whiteIcon;
-            if (skillR.configs != null && skillR.configs.Length > 0) skillR.configs[0].triggerIcon = whiteIcon;
-            if (skillP.configs != null && skillP.configs.Length > 0) skillP.configs[0].triggerIcon = whiteIcon;
-            if (skillFlash.configs != null && skillFlash.configs.Length > 0) skillFlash.configs[0].triggerIcon = whiteIcon;
+            // Helper to load icon
+            Sprite LoadSkillIcon(string fileName)
+            {
+                string path = System.IO.Path.Combine(Application.dataPath, "../Mods/LeagueMod/Assets/Champions/MasterYi/Icons/" + fileName);
+                if (System.IO.File.Exists(path))
+                {
+                    byte[] data = System.IO.File.ReadAllBytes(path);
+                    Texture2D t = new Texture2D(2, 2);
+                    ImageConversion.LoadImage(t, data);
+                    return Sprite.Create(t, new Rect(0, 0, t.width, t.height), new Vector2(0.5f, 0.5f));
+                }
+                return Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 4, 4), Vector2.zero);
+            }
+
+            // Set icons
+            if (skillQ.configs != null && skillQ.configs.Length > 0) skillQ.configs[0].triggerIcon = LoadSkillIcon("Q_AlphaStrike.png");
+            if (skillW.configs != null && skillW.configs.Length > 0) skillW.configs[0].triggerIcon = LoadSkillIcon("W_Meditate.png");
+            if (skillE.configs != null && skillE.configs.Length > 0) skillE.configs[0].triggerIcon = LoadSkillIcon("E_WujuStyle.png");
+            if (skillR.configs != null && skillR.configs.Length > 0) skillR.configs[0].triggerIcon = LoadSkillIcon("R_Highlander.png");
+            if (skillP.configs != null && skillP.configs.Length > 0) skillP.configs[0].triggerIcon = LoadSkillIcon("Passive_DoubleStrike.png");
+            if (skillFlash.configs != null && skillFlash.configs.Length > 0) skillFlash.configs[0].triggerIcon = LoadSkillIcon("Flash.png");
 
             // Initialize HeroSkill Loadouts
             // Ensure arrays are not null even if skills are null
@@ -538,8 +692,8 @@ namespace LeagueMod.Champions.MasterYi
             InjectStarType(typeof(Star_MasterYi_Life_Regen));
             RegisterStar<Star_MasterYi_Life_Armor>("Star_MasterYi_Life_Armor");
             InjectStarType(typeof(Star_MasterYi_Life_Armor));
-            RegisterStar<Star_MasterYi_Life_Tenacity>("Star_MasterYi_Life_Tenacity");
-            InjectStarType(typeof(Star_MasterYi_Life_Tenacity));
+            RegisterStar<Star_MasterYi_Life_MoveSpeed>("Star_MasterYi_Life_MoveSpeed");
+            InjectStarType(typeof(Star_MasterYi_Life_MoveSpeed));
             RegisterStar<Star_MasterYi_Life_HPPct>("Star_MasterYi_Life_HPPct");
             InjectStarType(typeof(Star_MasterYi_Life_HPPct));
 
@@ -548,14 +702,15 @@ namespace LeagueMod.Champions.MasterYi
             InjectStarType(typeof(Star_MasterYi_Imagination_AP));
             RegisterStar<Star_MasterYi_Imagination_Haste>("Star_MasterYi_Imagination_Haste");
             InjectStarType(typeof(Star_MasterYi_Imagination_Haste));
-            RegisterStar<Star_MasterYi_Imagination_Mana>("Star_MasterYi_Imagination_Mana");
-            InjectStarType(typeof(Star_MasterYi_Imagination_Mana));
-            RegisterStar<Star_MasterYi_Imagination_ManaRegen>("Star_MasterYi_Imagination_ManaRegen");
-            InjectStarType(typeof(Star_MasterYi_Imagination_ManaRegen));
+            RegisterStar<Star_MasterYi_Imagination_CritChance>("Star_MasterYi_Imagination_CritChance");
+            InjectStarType(typeof(Star_MasterYi_Imagination_CritChance));
+            RegisterStar<Star_MasterYi_Imagination_AttackSpeed>("Star_MasterYi_Imagination_AttackSpeed");
+            InjectStarType(typeof(Star_MasterYi_Imagination_AttackSpeed));
             RegisterStar<Star_MasterYi_Imagination_APPct>("Star_MasterYi_Imagination_APPct");
             InjectStarType(typeof(Star_MasterYi_Imagination_APPct));
 
             // Flexible
+            /*
             RegisterStar<Star_MasterYi_Flexible_MS>("Star_MasterYi_Flexible_MS");
             InjectStarType(typeof(Star_MasterYi_Flexible_MS));
             RegisterStar<Star_MasterYi_Flexible_Range>("Star_MasterYi_Flexible_Range");
@@ -566,6 +721,7 @@ namespace LeagueMod.Champions.MasterYi
             InjectStarType(typeof(Star_MasterYi_Flexible_CDR));
             RegisterStar<Star_MasterYi_Flexible_AS>("Star_MasterYi_Flexible_AS");
             InjectStarType(typeof(Star_MasterYi_Flexible_AS));
+            */
 
             RegisterStar<Star_MasterYi_AlphaStrike>("Star_MasterYi_AlphaStrike");
             InjectStarType(typeof(Star_MasterYi_AlphaStrike));
@@ -645,13 +801,15 @@ namespace LeagueMod.Champions.MasterYi
                     {
                         if (!DewSave.profileMain.skills.ContainsKey(skillName))
                         {
-                            Debug.LogWarning($"MasterYi: Injecting missing skill {skillName} into save profile to prevent crash.");
+                            // Debug.LogWarning($"MasterYi: Injecting missing skill {skillName} into save profile to prevent crash.");
                             DewSave.profileMain.skills.Add(skillName, new DewProfile.UnlockData
                             {
                                 status = UnlockStatus.Complete,
                                 isNewHeroOrHeroSkill = true,
                                 didReadMemory = true
                             });
+                            // Save immediately to persist the fix
+                            // DewSave.Save(); // Avoid saving every frame, but maybe once?
                         }
                     }
                 }
@@ -665,9 +823,128 @@ namespace LeagueMod.Champions.MasterYi
             __instance.hoveredIndex = -1;
         }
 
+        public static bool GetStarName_Prefix(string key, ref string __result)
+        {
+            if (string.IsNullOrEmpty(key)) return true;
+
+            if (key == "Star_MasterYi_AlphaStrike") { __result = "Alpha Strike Mastery"; return false; }
+            if (key == "Star_MasterYi_Highlander") { __result = "Highlander Mastery"; return false; }
+            if (key == "Star_MasterYi_DoubleStrike") { __result = "Double Strike Mastery"; return false; }
+
+            if (key.Contains("Star_MasterYi_"))
+            {
+                if (key.Contains("Destruction_AS")) { __result = "Flow of Combat"; return false; }
+                if (key.Contains("Destruction_ADPct")) { __result = "Wuju Style"; return false; }
+                if (key.Contains("Destruction_AD")) { __result = "Blade Training"; return false; }
+                if (key.Contains("Destruction_CritDmg")) { __result = "Lethal Precision"; return false; }
+                if (key.Contains("Destruction_Crit")) { __result = "Focused Strike"; return false; }
+
+                if (key.Contains("Life_HP")) { __result = "Meditative Body"; return false; }
+                if (key.Contains("Life_Regen")) { __result = "Rejuvenation"; return false; }
+                if (key.Contains("Life_Armor")) { __result = "Hardened Skin"; return false; }
+                if (key.Contains("Life_MoveSpeed")) { __result = "Fleet Footwork"; return false; }
+                if (key.Contains("Life_HPPct")) { __result = "Enduring Spirit"; return false; }
+
+                if (key.Contains("Imagination_AP")) { __result = "Mental Sharpness"; return false; }
+                if (key.Contains("Imagination_Haste")) { __result = "Quick Thinking"; return false; }
+                if (key.Contains("Imagination_CritChance")) { __result = "Critical Thinking"; return false; }
+                if (key.Contains("Imagination_AttackSpeed")) { __result = "Mental Alacrity"; return false; }
+                if (key.Contains("Imagination_APPct")) { __result = "Awakened Power"; return false; }
+
+                if (key.Contains("Flexible_MS")) { __result = "Wuju Agility"; return false; }
+                if (key.Contains("Flexible_Range")) { __result = "Extended Reach"; return false; }
+            }
+            return true;
+        }
+
+        public static bool GetStarLore_Prefix(string key, ref string __result)
+        {
+            if (key.Contains("Star_MasterYi_"))
+            {
+                __result = "";
+                return false;
+            }
+            return true;
+        }
+
+        public static bool GetStarDescription_Prefix(string key, ref List<LocaleNode> __result)
+        {
+            if (string.IsNullOrEmpty(key)) return true;
+
+            string desc = null;
+            if (key == "Star_MasterYi_AlphaStrike") desc = "<color=#ffdd80>Alpha Strike</color> strikes <color=white>2</color> additional targets.";
+            else if (key == "Star_MasterYi_Highlander") desc = "<color=#ffdd80>Highlander</color> duration increased by <color=white>3s</color>.";
+            else if (key == "Star_MasterYi_DoubleStrike") desc = "<color=#ffdd80>Double Strike</color> triggers every <color=white>3</color> attacks instead of 4.";
+
+            else if (key.Contains("Star_MasterYi_"))
+            {
+                if (key.Contains("Destruction_AS")) desc = "Increases <color=#ffdd80>Attack Speed</color> by <color=white>15%</color>.";
+                else if (key.Contains("Destruction_ADPct")) desc = "Increases <color=#ffdd80>Attack Damage</color> by <color=white>10%</color>.";
+                else if (key.Contains("Destruction_AD")) desc = "Increases <color=#ffdd80>Attack Damage</color> by <color=white>10</color>.";
+                else if (key.Contains("Destruction_CritDmg")) desc = "Increases <color=#ffdd80>Critical Damage</color> by <color=white>20%</color>.";
+                else if (key.Contains("Destruction_Crit")) desc = "Increases <color=#ffdd80>Critical Chance</color> by <color=white>10%</color>.";
+
+                else if (key.Contains("Life_HP")) desc = "Increases <color=#ffdd80>Max Health</color> by <color=white>100</color>.";
+                else if (key.Contains("Life_Regen")) desc = "Increases <color=#ffdd80>Health Regen</color> by <color=white>5</color>.";
+                else if (key.Contains("Life_Armor")) desc = "Increases <color=#ffdd80>Armor</color> by <color=white>10</color>.";
+                else if (key.Contains("Life_MoveSpeed")) desc = "Increases <color=#ffdd80>Move Speed</color> by <color=white>5%</color>.";
+                else if (key.Contains("Life_HPPct")) desc = "Increases <color=#ffdd80>Max Health</color> by <color=white>10%</color>.";
+
+                else if (key.Contains("Imagination_AP")) desc = "Increases <color=#ffdd80>Ability Power</color> by <color=white>20</color>.";
+                else if (key.Contains("Imagination_Haste")) desc = "Increases <color=#ffdd80>Ability Haste</color> by <color=white>10</color>.";
+                else if (key.Contains("Imagination_CritChance")) desc = "Increases <color=#ffdd80>Critical Chance</color> by <color=white>10%</color>.";
+                else if (key.Contains("Imagination_AttackSpeed")) desc = "Increases <color=#ffdd80>Attack Speed</color> by <color=white>10%</color>.";
+                else if (key.Contains("Imagination_APPct")) desc = "Increases <color=#ffdd80>Ability Power</color> by <color=white>10%</color>.";
+
+                else if (key.Contains("Flexible_MS")) desc = "Increases <color=#ffdd80>Move Speed</color> by <color=white>5%</color>.";
+                else if (key.Contains("Flexible_Range")) desc = "Increases <color=#ffdd80>Attack Range</color> by <color=white>10%</color>.";
+            }
+
+            if (desc != null)
+            {
+                __result = new List<LocaleNode>
+                {
+                    new LocaleNode
+                    {
+                        type = LocaleNodeType.Text,
+                        textData = desc
+                    }
+                };
+                return false;
+            }
+
+            return true;
+        }
+
         public static bool Localization_Prefix(string key, ref string __result)
         {
             if (string.IsNullOrEmpty(key)) return true;
+
+            // Special handling for Memory Stars (Flexible)
+            if (key.Contains("Star_MasterYi_AlphaStrike"))
+            {
+                if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Alpha Strike Mastery";
+                else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Enhances <color=#ffdd80>Alpha Strike</color>.";
+                else if (key.EndsWith("lore") || key.EndsWith("Lore")) __result = "";
+                else return true;
+                return false;
+            }
+            if (key.Contains("Star_MasterYi_Highlander"))
+            {
+                if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Highlander Mastery";
+                else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Enhances <color=#ffdd80>Highlander</color>.";
+                else if (key.EndsWith("lore") || key.EndsWith("Lore")) __result = "";
+                else return true;
+                return false;
+            }
+            if (key.Contains("Star_MasterYi_DoubleStrike"))
+            {
+                if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Double Strike Mastery";
+                else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Enhances <color=#ffdd80>Double Strike</color>.";
+                else if (key.EndsWith("lore") || key.EndsWith("Lore")) __result = "";
+                else return true;
+                return false;
+            }
 
             // Handle "stars.!StarName.name" or "stars.StarName.name" or just "StarName.name"
             if (key.Contains("Star_MasterYi_"))
@@ -675,108 +952,108 @@ namespace LeagueMod.Champions.MasterYi
                 // Direct matching for known keys to avoid parsing issues
                 if (key.Contains("Destruction_AS"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Speed";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Attack Speed by 15%.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Flow of Combat";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Attack Speed</color> by <color=white>15%</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Destruction_ADPct"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Strength";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Attack Damage by 10%.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Style";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Attack Damage</color> by <color=white>10%</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Destruction_AD"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Power";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Attack Damage by 10.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Blade Training";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Attack Damage</color> by <color=white>10</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Destruction_CritDmg"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Lethality";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Critical Damage by 20%.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Lethal Precision";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Critical Damage</color> by <color=white>20%</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Destruction_Crit"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Precision";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Critical Chance by 10%.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Focused Strike";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Critical Chance</color> by <color=white>10%</color>.";
                     else return true;
                     return false;
                 }
 
                 if (key.Contains("Life_HP"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Vitality";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Max Health by 100.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Meditative Body";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Max Health</color> by <color=white>100</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Life_Regen"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Recovery";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Health Regen by 5.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Rejuvenation";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Health Regen</color> by <color=white>5</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Life_Armor"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Resilience";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Armor by 10.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Hardened Skin";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Armor</color> by <color=white>10</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Life_Tenacity"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Focus";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Tenacity by 10%.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Unstoppable Mind";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Tenacity</color> by <color=white>10%</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Life_HPPct"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Endurance";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Max Health by 10%.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Enduring Spirit";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Max Health</color> by <color=white>10%</color>.";
                     else return true;
                     return false;
                 }
 
                 if (key.Contains("Imagination_AP"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Mind";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Ability Power by 20.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Mental Sharpness";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Ability Power</color> by <color=white>20</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Imagination_Haste"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Haste";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Ability Haste by 10.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Quick Thinking";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Ability Haste</color> by <color=white>10</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Imagination_Mana"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Spirit";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Max Mana by 100.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Deep Reserves";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Max Mana</color> by <color=white>100</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Imagination_ManaRegen"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Clarity";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Mana Regen by 5.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Inner Peace";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Mana Regen</color> by <color=white>5</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Imagination_APPct"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Wisdom";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Ability Power by 10%.";
+                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Awakened Power";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Ability Power</color> by <color=white>10%</color>.";
                     else return true;
                     return false;
                 }
@@ -784,57 +1061,57 @@ namespace LeagueMod.Champions.MasterYi
                 if (key.Contains("Flexible_MS"))
                 {
                     if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Agility";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Move Speed by 5%.";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Move Speed</color> by <color=white>5%</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Flexible_Range"))
                 {
                     if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Reach";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Attack Range by 50.";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Attack Range</color> by <color=white>50</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Flexible_MSFlat"))
                 {
                     if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Swiftness";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Move Speed by 20.";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Move Speed</color> by <color=white>20</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Flexible_CDR"))
                 {
                     if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Flow";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Reduces Cooldowns by 5%.";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Reduces <color=#ffdd80>Cooldowns</color> by <color=white>5%</color>.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Flexible_AS"))
                 {
                     if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Wuju Alacrity";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases Attack Speed by 10%.";
+                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Increases <color=#ffdd80>Attack Speed</color> by <color=white>10%</color>.";
                     else return true;
                     return false;
                 }
 
                 if (key.Contains("AlphaStrike"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Alpha Strike Memory";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Master Yi moves so fast he becomes untargetable, striking multiple enemies.";
+                    if (key.IndexOf("name", StringComparison.OrdinalIgnoreCase) >= 0) __result = "Alpha Strike Mastery";
+                    else if (key.IndexOf("desc", StringComparison.OrdinalIgnoreCase) >= 0) __result = "This star requires a specific Memory: <color=#ffdd80>Alpha Strike</color>\n\nCasting <color=#ffdd80>Alpha Strike</color> makes you untargetable for 0.5s longer.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("Highlander"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Highlander Memory";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Master Yi channels the art of Wuju to move and attack with incredible speed.";
+                    if (key.IndexOf("name", StringComparison.OrdinalIgnoreCase) >= 0) __result = "Highlander Mastery";
+                    else if (key.IndexOf("desc", StringComparison.OrdinalIgnoreCase) >= 0) __result = "This star requires a specific Memory: <color=#ffdd80>Highlander</color>\n\nCasting <color=#ffdd80>Highlander</color> extends its duration by 2s on takedown.";
                     else return true;
                     return false;
                 }
                 if (key.Contains("DoubleStrike"))
                 {
-                    if (key.EndsWith("name") || key.EndsWith("Name")) __result = "Double Strike Memory";
-                    else if (key.EndsWith("desc") || key.EndsWith("Desc") || key.EndsWith("Description")) __result = "Every few attacks, Master Yi strikes twice.";
+                    if (key.IndexOf("name", StringComparison.OrdinalIgnoreCase) >= 0) __result = "Double Strike Mastery";
+                    else if (key.IndexOf("desc", StringComparison.OrdinalIgnoreCase) >= 0) __result = "This star requires a specific Memory: <color=#ffdd80>Double Strike</color>\n\n<color=#ffdd80>Double Strike</color> deals 20% more damage.";
                     else return true;
                     return false;
                 }
@@ -1222,6 +1499,7 @@ namespace LeagueMod.Champions.MasterYi
             else if (name.Contains("Life")) comp.type = StarType.Life;
             else if (name.Contains("Imagination")) comp.type = StarType.Imagination;
             else if (name.Contains("Flexible")) comp.type = StarType.Flexible;
+            else if (name.Contains("AlphaStrike") || name.Contains("Highlander") || name.Contains("DoubleStrike")) comp.type = StarType.Flexible;
 
             RegisterObject(comp, name);
         }
@@ -1288,6 +1566,214 @@ namespace LeagueMod.Champions.MasterYi
 
             DewResources_Load_Patch.RegisterCustomResource(guid, obj);
             Debug.Log($"[MasterYi] Registered {name} with GUID {guid}");
+
+            // Register NetworkIdentity if present
+            RegisterNetworkIdentity(obj, guid);
+        }
+
+        private static void RegisterNetworkIdentity(UnityEngine.Object obj, string guid)
+        {
+            if (obj is Component comp)
+            {
+                var ni = comp.GetComponent<NetworkIdentity>();
+                if (ni != null)
+                {
+                    // Generate AssetId from GUID
+                    // Use a stable hash if possible, but GetHashCode is okay for runtime
+                    uint assetId = (uint)guid.GetHashCode();
+                    
+                    // Set AssetId on NetworkIdentity
+                    // Try field first (Mirror usually uses a field)
+                    var assetIdField = typeof(NetworkIdentity).GetField("assetId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (assetIdField == null)
+                    {
+                        // Try backing field
+                        assetIdField = typeof(NetworkIdentity).GetField("<assetId>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance);
+                    }
+
+                    if (assetIdField != null)
+                    {
+                        assetIdField.SetValue(ni, assetId);
+                    }
+                    else
+                    {
+                        // Try property
+                        var assetIdProp = typeof(NetworkIdentity).GetProperty("assetId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (assetIdProp != null && assetIdProp.CanWrite)
+                        {
+                            assetIdProp.SetValue(ni, assetId);
+                        }
+                        else
+                        {
+                            Debug.LogWarning($"[MasterYi] Could not find assetId field/property on NetworkIdentity for {obj.name}");
+                        }
+                    }
+
+                    // Register in DewResources
+                    var db = DewResources.database;
+                    if (db != null)
+                    {
+                        if (db.netObjectAssetIdToGuid.ContainsKey(assetId))
+                            db.netObjectAssetIdToGuid[assetId] = guid;
+                        else
+                            db.netObjectAssetIdToGuid.Add(assetId, guid);
+                        
+                        Debug.Log($"[MasterYi] Registered NetworkIdentity for {obj.name} with AssetId {assetId}");
+                    }
+
+                    // Register Spawn Handler (Critical for Client Spawning and avoiding NRE?)
+                    // Note: NetworkClient.RegisterSpawnHandler is static and can be called anytime.
+                    try
+                    {
+                        NetworkClient.RegisterSpawnHandler(assetId, MasterYiSpawnHandler, MasterYiUnspawnHandler);
+                        Debug.Log($"[MasterYi] Registered SpawnHandler for AssetId {assetId}");
+                    }
+                    catch (Exception e)
+                    {
+                        Debug.LogError($"[MasterYi] Failed to register SpawnHandler: {e}");
+                    }
+                }
+            }
+        }
+
+        public static GameObject MasterYiSpawnHandler(SpawnMessage msg)
+        {
+            try 
+            {
+                GameObject prefab = DewResources.GetNetworkedPrefab(msg.assetId);
+                if (prefab == null)
+                {
+                    Debug.LogError($"[MasterYi] SpawnHandler: Failed to find prefab for assetId {msg.assetId}");
+                    return null;
+                }
+                var obj = SpawnManager.Create(prefab, msg.position, msg.rotation);
+                
+                // CRITICAL: Ensure object is active so Awake() runs and NetworkIdentity initializes
+                if (obj != null && !obj.activeSelf)
+                {
+                    // Debug.Log($"[MasterYi] SpawnHandler: Activating spawned object {obj.name}");
+                    obj.SetActive(true);
+                }
+                
+                return obj;
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[MasterYi] SpawnHandler Exception: {e}");
+                return null;
+            }
+        }
+
+        public static void MasterYiUnspawnHandler(GameObject spawned)
+        {
+            SpawnManager.Destroy(spawned);
+        }
+    }
+
+    // DEBUG PATCH: NetworkIdentity.OnStartServer NRE
+    // PATCH: EntityControl.ShouldDisableAgent - Prevent NavMeshAgent from enabling at (0,0,0)
+    [HarmonyPatch(typeof(EntityControl), "ShouldDisableAgent")]
+    public static class EntityControl_ShouldDisableAgent_Patch
+    {
+        public static void Postfix(EntityControl __instance, ref bool __result)
+        {
+            // If this is Master Yi and it's at (0,0,0), force disable the agent
+            // to prevent NavMesh crashes while waiting for the room to load.
+            // This allows the object to be ACTIVE (so Mirror works) but the Agent to be DISABLED (so NavMesh doesn't crash).
+            if (__instance.gameObject.name.Contains("MasterYi") && __instance.transform.position.sqrMagnitude < 0.1f)
+            {
+                __result = true;
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(NetworkIdentity), "OnStartServer")]
+    public static class NetworkIdentity_OnStartServer_Patch
+    {
+        public static void Prefix(NetworkIdentity __instance)
+        {
+            // Just logging for debug
+            if (__instance != null && (__instance.gameObject.name == "Hero_MasterYi" || __instance.gameObject.name == "Hero_MasterYi(Clone)"))
+            {
+                if (!__instance.gameObject.activeSelf)
+                {
+                    Debug.LogWarning($"[MasterYi] OnStartServer called on INACTIVE object. This might cause Mirror issues. Activating now...");
+                    __instance.gameObject.SetActive(true);
+                }
+            }
+        }
+    }
+
+    // PATCH: Actor.PrepareAndSpawn - Ensure activation
+    [HarmonyPatch(typeof(Actor), "PrepareAndSpawn")]
+    public static class Actor_PrepareAndSpawn_Patch
+    {
+        public static void Prefix(Actor __instance)
+        {
+            if (__instance.gameObject.name == "Hero_MasterYi" || __instance.gameObject.name == "Hero_MasterYi(Clone)")
+            {
+                Debug.Log($"[MasterYi] Actor.PrepareAndSpawn: Ensuring object is ACTIVE for Mirror initialization. InstanceID: {__instance.GetInstanceID()}");
+                
+                if (!__instance.gameObject.activeSelf)
+                {
+                    __instance.gameObject.SetActive(true);
+                }
+
+                // FIX: Force Network_isActive to true to prevent OnStartClient from destroying it
+                // Access private field _isActive via reflection or property if available
+                try 
+                {
+                    var isActiveField = typeof(Actor).GetField("_isActive", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (isActiveField != null)
+                    {
+                        isActiveField.SetValue(__instance, true);
+                        Debug.Log($"[MasterYi] Forced _isActive = true for InstanceID: {__instance.GetInstanceID()}");
+                    }
+                }
+                catch (Exception ex) { Debug.LogError($"[MasterYi] Failed to set _isActive: {ex}"); }
+            }
+        }
+    }
+
+    // DEBUG PATCH: PlayGameManager Loop Diagnosis
+    [HarmonyPatch(typeof(PlayGameManager), "SpawnHero")]
+    public static class PlayGameManager_SpawnHero_Patch
+    {
+        public static void Prefix(DewPlayer player, Hero hero)
+        {
+            Debug.Log($"[MasterYi] PlayGameManager.SpawnHero called for player: {player?.name ?? "null"}, Hero: {hero?.name ?? "null"}");
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayGameManager), "OnLateStartServer")]
+    public static class PlayGameManager_OnLateStartServer_Patch
+    {
+        public static void Prefix()
+        {
+            Debug.Log($"[MasterYi] PlayGameManager.OnLateStartServer called. LobbyPlayers: {DewPlayer.lobbyPlayers.Count}");
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayGameManager), "LoadNextZone")]
+    public static class PlayGameManager_LoadNextZone_Patch
+    {
+        public static void Prefix()
+        {
+            Debug.Log("[MasterYi] PlayGameManager.LoadNextZone called");
+        }
+    }
+
+    // PATCH: Actor.OnDestroyActor - Debug destruction
+    [HarmonyPatch(typeof(Actor), "OnDestroyActor")]
+    public static class Actor_OnDestroyActor_Patch
+    {
+        public static void Prefix(Actor __instance)
+        {
+            if (__instance.gameObject.name == "Hero_MasterYi" || __instance.gameObject.name == "Hero_MasterYi(Clone)")
+            {
+                Debug.LogWarning($"[MasterYi] Actor.OnDestroyActor called! InstanceID: {__instance.GetInstanceID()}");
+                Debug.LogWarning($"[MasterYi] Destruction StackTrace: {Environment.StackTrace}");
+            }
         }
     }
 
@@ -1352,8 +1838,11 @@ namespace LeagueMod.Champions.MasterYi
     {
         public static void Postfix(UI_Lobby_HeroList __instance)
         {
-            // Re-register to ensure DewResources has the GUID mapping (in case of scene reload)
-            MasterYiDefinition.ReRegister();
+            // Ensure Master Yi is registered if missing
+            if (MasterYiDefinition.HeroPrefab == null)
+            {
+                MasterYiDefinition.Register();
+            }
 
             System.Collections.IList items = null;
             var field = typeof(UI_Lobby_HeroList).GetField("_items", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -1991,6 +2480,398 @@ namespace LeagueMod.Champions.MasterYi
                 {
                     return false;
                 }
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(EntityStatus), "OnLevelChanged")]
+        public static class EntityStatus_OnLevelChanged_Patch
+        {
+            static bool Prefix(EntityStatus __instance)
+            {
+                // 1. Check if entity is linked
+                if (__instance.entity == null)
+                {
+                    // If entity is missing, we can't proceed. 
+                    // Skipping is safe because OnPrepare will update stats later.
+                    return false;
+                }
+
+                // 2. Check if entity is fully initialized (Status component linked)
+                // This prevents NRE when accessing base.entity.Status.SetHealth(...)
+                if (__instance.entity.Status == null)
+                {
+                    return false;
+                }
+
+                return true;
+            }
+        }
+
+        // PATCH: EntityControl.ShouldDisableAgent - Prevent agent enable if off-mesh
+        [HarmonyPatch(typeof(EntityControl), "ShouldDisableAgent")]
+        public static class EntityControl_ShouldDisableAgent_Patch
+        {
+            public static void Postfix(EntityControl __instance, ref bool __result)
+            {
+                if (__instance.entity is Hero_MasterYi)
+                {
+                    if (__instance.transform.position.sqrMagnitude < 0.1f)
+                    {
+                        __result = true; // Disable agent
+                    }
+                }
+            }
+        }
+
+        // REVERSE PATCH: DewNetworkBehaviour.OnStart
+        [HarmonyPatch(typeof(DewNetworkBehaviour), "OnStart")]
+        public static class DewNetworkBehaviour_OnStart_ReversePatch
+        {
+            [HarmonyReversePatch]
+            public static void DewNetworkBehaviourOnStart(object instance)
+            {
+                throw new NotImplementedException("It's a stub");
+            }
+        }
+
+        // PATCH: EntityControl.LogicUpdate - Handle null agent
+        [HarmonyPatch(typeof(EntityControl), "LogicUpdate")]
+        public static class EntityControl_LogicUpdate_Patch
+        {
+            public static bool Prefix(EntityControl __instance, float dt)
+            {
+                // If _agent is null (because we skipped creation), we must manually handle LogicUpdate
+                // to avoid NREs when accessing _agent.
+                var agentField = typeof(EntityControl).GetField("_agent", BindingFlags.NonPublic | BindingFlags.Instance);
+                var agent = agentField.GetValue(__instance) as NavMeshAgent;
+
+                if (agent == null)
+                {
+                    // LATE INITIALIZATION: If we moved to a valid position, create the agent now!
+                    if (__instance.transform.position.sqrMagnitude > 0.1f)
+                    {
+                        Debug.LogWarning($"[MasterYi] EntityControl.LogicUpdate: Moved to valid position {__instance.transform.position}. Creating NavMeshAgent now.");
+                        
+                        // Create Agent
+                        var newAgent = __instance.gameObject.AddComponent<NavMeshAgent>();
+                        agentField.SetValue(__instance, newAgent);
+                        
+                        // Initialize Agent
+                        newAgent.updateRotation = false;
+                        newAgent.updatePosition = false;
+                        newAgent.autoBraking = false;
+                        
+                        // Call UpdateObstacleAvoidanceAndPriority
+                        var updateObstacle = typeof(EntityControl).GetMethod("UpdateObstacleAvoidanceAndPriority", BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (updateObstacle != null) updateObstacle.Invoke(__instance, null);
+                        
+                        // Resume normal logic (return true to let original LogicUpdate run)
+                        return true;
+                    }
+
+                    // 1. Call base.LogicUpdate(dt) -> DewNetworkBehaviour.LogicUpdate(dt)
+                    // DewNetworkBehaviour.LogicUpdate is empty, so we can skip it.
+                    // (EntityComponent does not override it)
+
+                    // 2. Server Logic
+                    if (__instance.isServer)
+                    {
+                        // DoOverrideRotationLogicUpdate(dt);
+                        var overrideRotMethod = typeof(EntityControl).GetMethod("DoOverrideRotationLogicUpdate", BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (overrideRotMethod != null) overrideRotMethod.Invoke(__instance, new object[] { dt });
+
+                        // UpdateLastMoveTime logic (skipped)
+                    }
+
+                    // 3. Skip DoMovementLogicUpdate() (requires agent)
+
+                    // 4. Tick Channels
+                    if (__instance.isServer && __instance.ongoingChannels.Count > 0)
+                    {
+                        var tickChannels = typeof(EntityControl).GetMethod("TickChannels", BindingFlags.NonPublic | BindingFlags.Instance);
+                        if (tickChannels != null) tickChannels.Invoke(__instance, new object[] { dt });
+                    }
+
+                    // 5. Skip Agent Enable/Disable checks (requires agent)
+
+                    // 6. Stop if dead/spawning
+                    if (__instance.isServer && (__instance.entity.IsNullInactiveDeadOrKnockedOut() || __instance.entity.Visual.isSpawning))
+                    {
+                        __instance.Stop();
+                    }
+
+                    // 7. Proxy Collider
+                    if (__instance.proxyCollider != null)
+                    {
+                        // DewPhysics.UpdateProxyPosition(__instance.proxyCollider, __instance.transform.position);
+                        var updateProxy = typeof(DewPhysics).GetMethod("UpdateProxyPosition", BindingFlags.Public | BindingFlags.Static);
+                        if (updateProxy != null) updateProxy.Invoke(null, new object[] { __instance.proxyCollider, __instance.transform.position });
+                    }
+
+                    return false; // Skip original LogicUpdate
+                }
+                
+                // If agent is null but we didn't catch it above (shouldn't happen if logic is correct),
+                // we must still prevent original LogicUpdate from running if agent is missing.
+                if (agent == null) return false;
+
+                return true;
+            }
+        }
+
+        // PATCH: EntityControl.FrameUpdate - Prevent crash when NavMeshAgent is missing
+        [HarmonyPatch(typeof(EntityControl), "FrameUpdate")]
+        public static class EntityControl_FrameUpdate_Patch
+        {
+            public static bool Prefix(EntityControl __instance)
+            {
+                // If we skipped NavMeshAgent creation, the _agent field will be null (and the component missing).
+                // We must skip FrameUpdate to avoid NREs.
+                var agent = __instance.GetComponent<NavMeshAgent>();
+                if (agent == null)
+                {
+                    return false; // Skip original FrameUpdate
+                }
+                return true;
+            }
+        }
+
+        // PATCH: Actor.OnDisable - Debug destruction source
+        [HarmonyPatch(typeof(Actor), "OnDisable")]
+        public static class Actor_OnDisable_Patch
+        {
+            public static void Prefix(Actor __instance)
+            {
+                if (__instance.name.Contains("MasterYi") || (__instance.firstEntity is Hero_MasterYi))
+                {
+                    Debug.LogWarning($"[MasterYi] Actor.OnDisable called for {__instance.name}!");
+                    Debug.LogWarning($"[MasterYi] Disable StackTrace: {Environment.StackTrace}");
+                }
+            }
+        }
+
+        // PATCH: EntityControl.OnStart - Prevent crash by toggling active state during AddComponent
+        [HarmonyPatch(typeof(EntityControl), "OnStart")]
+        public static class EntityControl_OnStart_Patch
+        {
+            public static bool Prefix(EntityControl __instance)
+            {
+                // 1. Remove existing NavMeshAgent if present (from prefab) to allow OnStart to add it cleanly
+                var existingAgent = __instance.GetComponent<NavMeshAgent>();
+                if (existingAgent != null)
+                {
+                    Debug.LogWarning("[MasterYi] EntityControl.OnStart: Removing existing NavMeshAgent from prefab to allow clean initialization.");
+                    UnityEngine.Object.DestroyImmediate(existingAgent);
+                }
+
+                // 2. If Master Yi is activating at (0,0,0), we must SKIP adding NavMeshAgent entirely.
+                // We will manually execute the rest of OnStart logic, but omit the Agent creation.
+                if (__instance.entity is Hero_MasterYi && __instance.transform.position.sqrMagnitude < 0.1f)
+                {
+                    Debug.LogWarning($"[MasterYi] EntityControl.OnStart: Invalid position! Manually executing OnStart WITHOUT NavMeshAgent. InstanceID: {__instance.GetInstanceID()}");
+
+                    // --- Manual OnStart Implementation (Partial) ---
+                    
+                    // Call base.OnStart() using Reverse Patch to avoid recursion
+                    try 
+                    {
+                        DewNetworkBehaviour_OnStart_ReversePatch.DewNetworkBehaviourOnStart(__instance);
+                    }
+                    catch (Exception ex) { Debug.LogError($"[MasterYi] Failed to call base.OnStart: {ex}"); }
+
+                    // SetLayerRecursive(base.gameObject);
+                    SetLayerRecursive(__instance.gameObject);
+
+                    // Rigidbody
+                    Rigidbody rigidbody = __instance.gameObject.AddComponent<Rigidbody>();
+                    rigidbody.useGravity = false;
+                    rigidbody.isKinematic = true;
+                    rigidbody.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+
+                    // ProxyCollider
+                    try
+                    {
+                        // Use reflection for DewPhysics.AddProxyOfEntity
+                        var addProxyMethod = typeof(DewPhysics).GetMethod("AddProxyOfEntity", BindingFlags.Public | BindingFlags.Static);
+                        if (addProxyMethod != null)
+                        {
+                            var proxy = addProxyMethod.Invoke(null, new object[] { __instance.entity });
+                            var proxyProp = typeof(EntityControl).GetProperty("proxyCollider", BindingFlags.Public | BindingFlags.Instance);
+                            proxyProp.SetValue(__instance, proxy);
+                        }
+                    }
+                    catch (Exception ex) { Debug.LogError($"[MasterYi] Failed to setup ProxyCollider: {ex}"); }
+
+                    // SKIP NAVMESH AGENT CREATION
+                    Debug.Log("[MasterYi] SKIPPED NavMeshAgent creation.");
+
+                    // DoSyncStart();
+                    try
+                    {
+                        var doSyncStart = typeof(EntityControl).GetMethod("DoSyncStart", BindingFlags.NonPublic | BindingFlags.Instance);
+                        doSyncStart.Invoke(__instance, null);
+                    }
+                    catch (Exception ex) { Debug.LogError($"[MasterYi] Failed to call DoSyncStart: {ex}"); }
+
+                    return false; // Skip original OnStart
+                }
+                return true;
+            }
+
+            private static void SetLayerRecursive(GameObject obj)
+            {
+                if (obj.GetComponent("ParticleSystem") == null)
+                {
+                    obj.layer = 8; // Entity layer?
+                }
+                foreach (Transform item in obj.transform)
+                {
+                    SetLayerRecursive(item.gameObject);
+                }
+            }
+        }
+
+        [HarmonyPatch]
+        public static class DewResources_GetByShortTypeName_Fix
+        {
+            static MethodBase TargetMethod()
+            {
+                return typeof(DewResources).GetMethods(BindingFlags.Public | BindingFlags.Static)
+                    .FirstOrDefault(m => m.Name == "GetByShortTypeName" && !m.IsGenericMethod && m.GetParameters().Length == 2);
+            }
+
+            public static bool Prefix(string name, ResourceLoadSettings settings, ref UnityEngine.Object __result)
+            {
+                if (name == "Hero_MasterYi")
+                {
+                    if (MasterYiDefinition.HeroPrefab == null)
+                    {
+                        MasterYiDefinition.Register();
+                    }
+
+                    if (MasterYiDefinition.HeroPrefab != null)
+                    {
+                        __result = MasterYiDefinition.HeroPrefab.GetComponent<Hero_MasterYi>();
+                        return false;
+                    }
+                    else
+                    {
+                        // Debug.LogError("[MasterYi] DewResources.GetByShortTypeName called for Hero_MasterYi but HeroPrefab is NULL!");
+                    }
+                }
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(CharacterModelDisplay), "Setup", new Type[] { typeof(string) })]
+        public static class CharacterModelDisplay_Setup_Patch
+        {
+            public static bool Prefix(string t)
+            {
+                if (t == "Hero_MasterYi" && MasterYiDefinition.HeroPrefab == null)
+                {
+                    // Debug.LogWarning("[MasterYi] CharacterModelDisplay.Setup blocked because HeroPrefab is null.");
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(UI_Lobby_HeroList_Item), "Click")]
+        public static class UI_Lobby_HeroList_Item_Click_Patch
+        {
+            public static bool Prefix(UI_Lobby_HeroList_Item __instance)
+            {
+                // Access private field _heroName
+                var field = typeof(UI_Lobby_HeroList_Item).GetField("_heroName", BindingFlags.Instance | BindingFlags.NonPublic);
+                if (field != null)
+                {
+                    string heroName = field.GetValue(__instance) as string;
+                    if (string.IsNullOrEmpty(heroName))
+                    {
+                        // If heroName is null, try to recover it from hero asset if available
+                        if (__instance.hero.asset != null)
+                        {
+                            heroName = __instance.hero.asset.GetType().Name;
+                            field.SetValue(__instance, heroName);
+                        }
+                        else
+                        {
+                            // If still null, abort click to prevent crash
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(UI_Lobby_HeroList_Item), "ShowTooltip")]
+        public static class UI_Lobby_HeroList_Item_ShowTooltip_Patch
+        {
+            public static bool Prefix(UI_Lobby_HeroList_Item __instance)
+            {
+                if (__instance.hero.asset == null)
+                {
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(UI_Lobby_HeroList_Item), "UpdateSelectedStatus")]
+        public static class UI_Lobby_HeroList_Item_UpdateSelectedStatus_Patch
+        {
+            public static bool Prefix(UI_Lobby_HeroList_Item __instance)
+            {
+                if (DewPlayer.local == null)
+                {
+                    return false; 
+                }
+                
+                // Additional safety checks for NREs reported in UpdateSelectedStatus
+                // The method accesses: DewPlayer.local.selectedHeroType, _heroName, selectedObjects, unselectedObjects, _cg
+                
+                // We can't easily access private fields like _heroName or _cg via __instance without reflection,
+                // but we can check public fields.
+                
+                if (__instance.selectedObjects == null || __instance.unselectedObjects == null)
+                {
+                     return false;
+                }
+
+                // If _cg (CanvasGroup) is null, it will crash. _cg is private.
+                // It is initialized in Start() from icon.GetComponent<CanvasGroup>().
+                // If Start() hasn't run or failed, _cg might be null.
+                // We can try to re-fetch it if needed, or just skip.
+                
+                var cgField = typeof(UI_Lobby_HeroList_Item).GetField("_cg", BindingFlags.Instance | BindingFlags.NonPublic);
+                if (cgField != null)
+                {
+                    var cg = cgField.GetValue(__instance);
+                    if (cg == null)
+                    {
+                        // Try to recover it from icon
+                        if (__instance.icon != null)
+                        {
+                            var canvasGroup = __instance.icon.GetComponent("CanvasGroup");
+                            if (canvasGroup != null)
+                            {
+                                cgField.SetValue(__instance, canvasGroup);
+                            }
+                            else
+                            {
+                                return false;
+                            }
+                        }
+                        else
+                        {
+                            return false;
+                        }
+                    }
+                }
+
                 return true;
             }
         }

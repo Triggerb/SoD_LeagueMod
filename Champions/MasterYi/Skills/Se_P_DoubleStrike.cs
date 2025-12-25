@@ -7,27 +7,31 @@ namespace LeagueMod.Champions.MasterYi
     public class Se_P_DoubleStrike : StatusEffect
     {
         public int stackCount = 0;
-        public const int MaxStacks = 3;
+        public int requiredStacks = 3; // 0, 1, 2, 3 (4th attack)
 
         protected override void OnCreate()
         {
             base.OnCreate();
-            // Subscribe to attack events
-            // Note: We need to find the exact event name in Entity or Hero
-            // For now, we assume a method like OnAttackSuccess exists or we hook into an event
-        }
-
-        protected override void OnDestroyActor()
-        {
-            base.OnDestroyActor();
-            // Unsubscribe
+            
+            // Check for Star
+            if (this.victim is Hero hero && hero.loadout != null && hero.loadout.cFlexible != null)
+            {
+                foreach (var star in hero.loadout.cFlexible)
+                {
+                    if (star.name == "Star_MasterYi_DoubleStrike")
+                    {
+                        requiredStacks = 2; // Every 3 attacks
+                        break;
+                    }
+                }
+            }
         }
 
         // Placeholder for the event handler
         public void OnAttack(Entity target)
         {
             stackCount++;
-            if (stackCount > MaxStacks)
+            if (stackCount > requiredStacks)
             {
                 // Trigger Double Strike
                 PerformDoubleStrike(target);
@@ -38,7 +42,10 @@ namespace LeagueMod.Champions.MasterYi
         private void PerformDoubleStrike(Entity target)
         {
             // Logic to deal 50% AD damage instantly
-            // owner.DealDamage(target, owner.stats.attackDamage * 0.5f, ...);
+            float damageAmount = this.victim.Status.finalStats.attackDamage * 0.5f;
+            DamageData dmg = new DamageData(DamageData.SourceType.Physical, damageAmount, 1f);
+            dmg.SetActor(this.victim);
+            dmg.Dispatch(target);
         }
     }
 }

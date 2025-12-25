@@ -19,6 +19,19 @@ namespace LeagueMod.Champions.MasterYi
             if (owner == null) yield break;
 
             // 1. Find targets
+            // Check for Star_MasterYi_AlphaStrike
+            if (owner is Hero hero && hero.loadout != null && hero.loadout.cFlexible != null)
+            {
+                foreach (var star in hero.loadout.cFlexible)
+                {
+                    if (star.name == "Star_MasterYi_AlphaStrike")
+                    {
+                        bounceCount += 2;
+                        break;
+                    }
+                }
+            }
+
             List<Entity> targets = new List<Entity>();
             Collider[] colliders = Physics.OverlapSphere(owner.transform.position, 6f); // 6 range
             foreach (var col in colliders)
@@ -53,9 +66,10 @@ namespace LeagueMod.Champions.MasterYi
                 owner.transform.position = target.transform.position;
 
                 // Deal damage
-                // We need to create a DamageInstance
-                // DamageInstance dmg = new DamageInstance(...);
-                // target.status.TakeDamage(dmg);
+                float damageAmount = owner.Status.finalStats.attackDamage * damageScale;
+                DamageData dmg = new DamageData(DamageData.SourceType.Physical, damageAmount, 1f);
+                dmg.SetActor(owner);
+                dmg.Dispatch(target);
 
                 // For now just log
                 Debug.Log($"Alpha Strike hit {target.name}");
